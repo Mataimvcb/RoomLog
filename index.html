@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoomLog</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      background: #f5f5f3;
+      color: #111;
+      min-height: 100vh;
+      padding: 32px 16px 64px;
+    }
+    #root { max-width: 760px; margin: 0 auto; }
+
+    /* Progress bar animation */
+    @keyframes fillBar { from { width: 0; } }
+
+    /* Card hover */
+    .session-card:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,0.07); }
+    .session-card { transition: transform 0.12s, box-shadow 0.12s; }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 6px; } 
+    ::-webkit-scrollbar-thumb { background: #ddd; border-radius: 3px; }
+
+    textarea:focus, input:focus { outline: none; }
+
+    @media (max-width: 540px) {
+      .week-grid { grid-template-columns: 1fr !important; }
+      .header-row { flex-direction: column; align-items: flex-start !important; gap: 12px; }
+    }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+
+const DEFAULT_SCHEDULE = [
+  {
+    phase: 1, label: "Phase 1", title: "Foundations", weeks: "Weeks 1–2", color: "blue",
+    sessions: [
+      { id: "1-mon",  week: 1, day: "Monday",  task: "Skip (today! 🎉)", duration: "", skip: true },
+      { id: "1-fri",  week: 1, day: "Friday",  task: "Pre-Security Path — Networking basics", duration: "~1.5 hrs" },
+      { id: "1-wknd", week: 1, day: "Weekend", task: "Pre-Security Path — How the web works", duration: "~2 hrs" },
+      { id: "2-mon",  week: 2, day: "Monday",  task: "Pre-Security Path — Linux fundamentals pt. 1", duration: "~1.5 hrs" },
+      { id: "2-fri",  week: 2, day: "Friday",  task: "Linux fundamentals pt. 2 + 3", duration: "~1.5 hrs" },
+      { id: "2-wknd", week: 2, day: "Weekend", task: "Intro to Cybersecurity Path — finish it out", duration: "~2 hrs" },
+    ]
+  },
+  {
+    phase: 2, label: "Phase 2", title: "Getting hands-on", weeks: "Weeks 3–5", color: "green",
+    sessions: [
+      { id: "3-mon",  week: 3, day: "Monday",  task: "Jr Pentester Path — intro + recon", duration: "~1.5 hrs" },
+      { id: "3-fri",  week: 3, day: "Friday",  task: "Jr Pentester — network scanning (Nmap)", duration: "~1.5 hrs" },
+      { id: "3-wknd", week: 3, day: "Weekend", task: "Jr Pentester — web exploitation basics", duration: "~2 hrs" },
+      { id: "4-mon",  week: 4, day: "Monday",  task: "Jr Pentester — privilege escalation", duration: "~1.5 hrs" },
+      { id: "4-fri",  week: 4, day: "Friday",  task: "Jr Pentester — metasploit intro", duration: "~1.5 hrs" },
+      { id: "4-wknd", week: 4, day: "Weekend", task: "Jr Pentester — wrap up + review", duration: "~2 hrs" },
+      { id: "5-mon",  week: 5, day: "Monday",  task: "OWASP Top 10 — first 5 vulns", duration: "~1.5 hrs" },
+      { id: "5-fri",  week: 5, day: "Friday",  task: "OWASP Top 10 — remaining 5", duration: "~1.5 hrs" },
+      { id: "5-wknd", week: 5, day: "Weekend", task: "Burp Suite rooms — intercept + repeater", duration: "~2 hrs" },
+    ]
+  },
+  {
+    phase: 3, label: "Phase 3", title: "Red & purple team territory", weeks: "Week 6+", color: "amber",
+    sessions: [
+      { id: "6-mon",  week: 6, day: "Monday",  task: "Red Teaming Path — intro + recon", duration: "~1.5 hrs" },
+      { id: "6-fri",  week: 6, day: "Friday",  task: "Red Teaming — initial access techniques", duration: "~1.5 hrs" },
+      { id: "6-wknd", week: 6, day: "Weekend", task: "Explore: AI red teaming concepts + SIGPwny resources", duration: "~2 hrs" },
+    ]
+  }
+];
+
+const STYLES = {
+  blue:  { badge: "#E6F1FB", badgeText: "#185FA5", card: "#EFF6FD", border: "#B5D4F4", dot: "#378ADD", glow: "rgba(55,138,221,0.15)" },
+  green: { badge: "#EAF3DE", badgeText: "#3B6D11", card: "#F2F8E8", border: "#C0DD97", dot: "#639922", glow: "rgba(99,153,34,0.15)" },
+  amber: { badge: "#FAEEDA", badgeText: "#854F0B", card: "#FDF4E4", border: "#FAC775", dot: "#BA7517", glow: "rgba(186,117,23,0.15)" },
+};
+
+const DAY_ICONS = { Monday: "📅", Friday: "🔒", Weekend: "🌱" };
+
+function loadState(key, fallback) {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+  catch { return fallback; }
+}
+
+function Tag({ color, children }) {
+  const s = STYLES[color];
+  return (
+    <span style={{
+      background: s.badge, color: s.badgeText,
+      fontSize: 11, fontWeight: 700, padding: "3px 11px",
+      borderRadius: 20, letterSpacing: "0.04em", whiteSpace: "nowrap"
+    }}>{children}</span>
+  );
+}
+
+function ProgressRing({ pct, color }) {
+  const r = 22, circ = 2 * Math.PI * r;
+  const dash = (pct / 100) * circ;
+  return (
+    <svg width="56" height="56" viewBox="0 0 56 56">
+      <circle cx="28" cy="28" r={r} fill="none" stroke="#e8e8e8" strokeWidth="4" />
+      <circle cx="28" cy="28" r={r} fill="none" stroke={STYLES[color]?.dot || "#378ADD"}
+        strokeWidth="4" strokeDasharray={`${dash} ${circ}`}
+        strokeLinecap="round" transform="rotate(-90 28 28)"
+        style={{ transition: "stroke-dasharray 0.5s ease" }} />
+      <text x="28" y="33" textAnchor="middle" fontSize="12" fontWeight="700"
+        fill="#111" fontFamily="Inter, sans-serif">{pct}%</text>
+    </svg>
+  );
+}
+
+function SessionCard({ session, color, done, editing, onToggleDone, onEdit, onSaveEdit, onCancelEdit }) {
+  const s = STYLES[color];
+  const [editTask, setEditTask] = useState(session.task);
+  const [editDur, setEditDur] = useState(session.duration);
+  useEffect(() => { setEditTask(session.task); setEditDur(session.duration); }, [session.task, session.duration]);
+
+  if (session.skip) return (
+    <div style={{
+      borderRadius: 12, padding: "12px 14px",
+      border: "1.5px dashed #ddd", opacity: 0.4, background: "transparent"
+    }}>
+      <div style={{ fontSize: 11, fontWeight: 600, color: "#bbb", marginBottom: 3 }}>
+        {DAY_ICONS[session.day]} {session.day}
+      </div>
+      <div style={{ fontSize: 13, color: "#bbb" }}>{session.task}</div>
+    </div>
+  );
+
+  if (editing) return (
+    <div style={{ borderRadius: 12, padding: "12px 14px", border: `2px solid ${s.dot}`, background: s.card }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: s.badgeText, marginBottom: 8 }}>
+        {DAY_ICONS[session.day]} {session.day}
+      </div>
+      <textarea value={editTask} onChange={e => setEditTask(e.target.value)} rows={2}
+        style={{
+          width: "100%", fontSize: 12, borderRadius: 7, border: `1.5px solid ${s.border}`,
+          padding: "5px 8px", fontFamily: "inherit", resize: "none", marginBottom: 6,
+          background: "white", color: "#222"
+        }} />
+      <input value={editDur} onChange={e => setEditDur(e.target.value)}
+        placeholder="Duration (e.g. ~1.5 hrs)"
+        style={{
+          width: "100%", fontSize: 11, borderRadius: 7, border: `1.5px solid ${s.border}`,
+          padding: "4px 8px", fontFamily: "inherit", marginBottom: 10,
+          background: "white", color: "#555"
+        }} />
+      <div style={{ display: "flex", gap: 6 }}>
+        <button onClick={() => onSaveEdit(session.id, editTask, editDur)}
+          style={{ fontSize: 11, padding: "4px 12px", borderRadius: 7, background: s.dot, color: "white", border: "none", cursor: "pointer", fontWeight: 700 }}>
+          Save
+        </button>
+        <button onClick={onCancelEdit}
+          style={{ fontSize: 11, padding: "4px 12px", borderRadius: 7, background: "transparent", color: "#888", border: "1px solid #ddd", cursor: "pointer" }}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="session-card" onClick={() => onToggleDone(session.id)}
+      style={{
+        borderRadius: 12, padding: "12px 14px", cursor: "pointer",
+        border: `1.5px solid ${done ? s.dot : s.border}`,
+        background: done ? s.badge : "#fff",
+        boxShadow: done ? `0 0 0 3px ${s.glow}` : "0 1px 3px rgba(0,0,0,0.05)",
+      }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color: s.badgeText, marginBottom: 4 }}>
+          {DAY_ICONS[session.day]} {session.day}
+        </div>
+        <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
+          {done && <span style={{ fontSize: 13 }}>✅</span>}
+          <button onClick={e => { e.stopPropagation(); onEdit(session.id); }}
+            style={{
+              fontSize: 10, padding: "2px 8px", borderRadius: 5,
+              background: "transparent", color: "#bbb", border: "1px solid #e5e5e5", cursor: "pointer"
+            }}>edit</button>
+        </div>
+      </div>
+      <div style={{
+        fontSize: 13, lineHeight: 1.45,
+        color: done ? s.badgeText : "#222",
+        textDecoration: done ? "line-through" : "none"
+      }}>{session.task}</div>
+      {session.duration && (
+        <div style={{ fontSize: 11, color: "#bbb", marginTop: 5 }}>{session.duration}</div>
+      )}
+    </div>
+  );
+}
+
+function App() {
+  const [phases, setPhases] = useState(() => loadState("thm_phases", DEFAULT_SCHEDULE));
+  const [done, setDone] = useState(() => loadState("thm_done", {}));
+  const [editingId, setEditingId] = useState(null);
+  const [view, setView] = useState("schedule");
+  const [editingPhaseIdx, setEditingPhaseIdx] = useState(null);
+  const [phaseEdits, setPhaseEdits] = useState(null);
+
+  useEffect(() => { try { localStorage.setItem("thm_phases", JSON.stringify(phases)); } catch {} }, [phases]);
+  useEffect(() => { try { localStorage.setItem("thm_done", JSON.stringify(done)); } catch {} }, [done]);
+
+  const toggleDone = useCallback((id) => setDone(d => ({ ...d, [id]: !d[id] })), []);
+
+  const saveSessionEdit = useCallback((id, task, duration) => {
+    setPhases(ps => ps.map(p => ({ ...p, sessions: p.sessions.map(s => s.id === id ? { ...s, task, duration } : s) })));
+    setEditingId(null);
+  }, []);
+
+  const allSessions = phases.flatMap(p => p.sessions.filter(s => !s.skip));
+  const completedCount = allSessions.filter(s => done[s.id]).length;
+  const pct = allSessions.length > 0 ? Math.round((completedCount / allSessions.length) * 100) : 0;
+  const overallColor = pct < 34 ? "blue" : pct < 67 ? "green" : "amber";
+
+  const startPhaseEdit = (idx) => { setPhaseEdits({ ...phases[idx] }); setEditingPhaseIdx(idx); };
+  const savePhaseEdit = () => {
+    setPhases(ps => ps.map((p, i) => i === editingPhaseIdx ? { ...p, ...phaseEdits } : p));
+    setEditingPhaseIdx(null); setPhaseEdits(null);
+  };
+  const resetAll = () => {
+    if (window.confirm("Reset all progress and custom edits to defaults?")) {
+      setPhases(DEFAULT_SCHEDULE); setDone({}); setEditingId(null);
+    }
+  };
+
+  return (
+    <div>
+      {/* Top header card */}
+      <div style={{
+        background: "white", borderRadius: 18, padding: "24px 28px",
+        boxShadow: "0 1px 4px rgba(0,0,0,0.06)", marginBottom: 20
+      }}>
+        <div className="header-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.12em", color: "#aaa", textTransform: "uppercase", marginBottom: 5 }}>
+              TryHackMe · Summer 2026
+            </div>
+            <h1 style={{ fontSize: 28, fontWeight: 700, color: "#111", lineHeight: 1.1, marginBottom: 4 }}>
+              RoomLog
+            </h1>
+            <p style={{ fontSize: 13, color: "#aaa" }}>Mon · Fri · Weekends · after 2 PM</p>
+
+            {/* Progress bar */}
+            <div style={{ marginTop: 16 }}>
+              <div style={{ background: "#f0f0ee", borderRadius: 99, height: 7, overflow: "hidden", width: "100%", maxWidth: 380 }}>
+                <div style={{
+                  height: "100%", borderRadius: 99,
+                  background: "linear-gradient(90deg, #378ADD 0%, #639922 50%, #BA7517 100%)",
+                  width: `${pct}%`, transition: "width 0.5s ease",
+                  animation: "fillBar 0.8s ease"
+                }} />
+              </div>
+              <div style={{ fontSize: 12, color: "#aaa", marginTop: 5 }}>
+                {completedCount} of {allSessions.length} sessions complete · {pct}%
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+            <ProgressRing pct={pct} color={overallColor} />
+            <button onClick={() => setView(v => v === "settings" ? "schedule" : "settings")}
+              style={{
+                fontSize: 12, padding: "7px 16px", borderRadius: 9,
+                border: "1.5px solid #e5e5e5",
+                background: view === "settings" ? "#111" : "white",
+                color: view === "settings" ? "white" : "#555",
+                cursor: "pointer", fontWeight: 600, fontFamily: "inherit",
+                whiteSpace: "nowrap"
+              }}>
+              {view === "settings" ? "← Back" : "⚙ Customize"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Settings view */}
+      {view === "settings" && (
+        <div style={{ background: "white", borderRadius: 18, padding: "24px 28px", boxShadow: "0 1px 4px rgba(0,0,0,0.06)", marginBottom: 20 }}>
+          <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 18, color: "#111" }}>Customize phases</h2>
+          {phases.map((p, idx) => (
+            <div key={p.phase} style={{ borderRadius: 12, border: "1.5px solid #eee", padding: "16px", marginBottom: 10, background: "#fafafa" }}>
+              {editingPhaseIdx === idx ? (
+                <div>
+                  <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: 11, color: "#aaa", display: "block", marginBottom: 4 }}>Phase title</label>
+                      <input value={phaseEdits.title} onChange={e => setPhaseEdits(x => ({ ...x, title: e.target.value }))}
+                        style={{ width: "100%", fontSize: 13, borderRadius: 7, border: "1.5px solid #ddd", padding: "6px 10px", fontFamily: "inherit" }} />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: 11, color: "#aaa", display: "block", marginBottom: 4 }}>Weeks label</label>
+                      <input value={phaseEdits.weeks} onChange={e => setPhaseEdits(x => ({ ...x, weeks: e.target.value }))}
+                        style={{ width: "100%", fontSize: 13, borderRadius: 7, border: "1.5px solid #ddd", padding: "6px 10px", fontFamily: "inherit" }} />
+                    </div>
+                  </div>
+                  <div style={{ marginBottom: 12 }}>
+                    <label style={{ fontSize: 11, color: "#aaa", display: "block", marginBottom: 6 }}>Color theme</label>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      {["blue", "green", "amber"].map(c => (
+                        <button key={c} onClick={() => setPhaseEdits(x => ({ ...x, color: c }))}
+                          style={{
+                            padding: "5px 16px", borderRadius: 20, fontSize: 12, cursor: "pointer", fontWeight: 700,
+                            background: STYLES[c].badge, color: STYLES[c].badgeText, fontFamily: "inherit",
+                            border: phaseEdits.color === c ? `2.5px solid ${STYLES[c].dot}` : "2.5px solid transparent"
+                          }}>{c}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button onClick={savePhaseEdit} style={{ fontSize: 12, padding: "5px 14px", borderRadius: 7, background: "#111", color: "white", border: "none", cursor: "pointer", fontWeight: 600, fontFamily: "inherit" }}>Save</button>
+                    <button onClick={() => { setEditingPhaseIdx(null); setPhaseEdits(null); }} style={{ fontSize: 12, padding: "5px 14px", borderRadius: 7, background: "transparent", color: "#888", border: "1.5px solid #ddd", cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <Tag color={p.color}>{p.label}</Tag>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: "#222" }}>{p.title}</span>
+                    <span style={{ fontSize: 12, color: "#bbb" }}>{p.weeks}</span>
+                  </div>
+                  <button onClick={() => startPhaseEdit(idx)}
+                    style={{ fontSize: 12, padding: "5px 14px", borderRadius: 7, background: "white", border: "1.5px solid #e5e5e5", cursor: "pointer", color: "#555", fontFamily: "inherit" }}>
+                    Edit
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+          <div style={{ marginTop: 24, paddingTop: 18, borderTop: "1px solid #f0f0f0" }}>
+            <button onClick={resetAll}
+              style={{ fontSize: 12, padding: "7px 16px", borderRadius: 9, background: "#fff0f0", color: "#c0392b", border: "1.5px solid #f5c6c6", cursor: "pointer", fontFamily: "inherit" }}>
+              Reset everything to default
+            </button>
+            <p style={{ fontSize: 11, color: "#ccc", marginTop: 7 }}>Clears all progress and custom edits.</p>
+          </div>
+        </div>
+      )}
+
+      {/* Schedule view */}
+      {view === "schedule" && phases.map((phase) => {
+        const s = STYLES[phase.color];
+        const weeks = [...new Set(phase.sessions.map(s => s.week))];
+        const phaseTotal = phase.sessions.filter(s => !s.skip).length;
+        const phaseDone = phase.sessions.filter(s => !s.skip && done[s.id]).length;
+
+        return (
+          <div key={phase.phase} style={{
+            background: "white", borderRadius: 18, padding: "22px 24px",
+            boxShadow: "0 1px 4px rgba(0,0,0,0.06)", marginBottom: 16
+          }}>
+            {/* Phase header */}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18, paddingBottom: 14, borderBottom: `2px solid ${s.border}` }}>
+              <Tag color={phase.color}>{phase.label}</Tag>
+              <span style={{ fontSize: 16, fontWeight: 700, color: "#111" }}>{phase.title}</span>
+              <span style={{ fontSize: 12, color: "#bbb", marginLeft: "auto" }}>{phase.weeks}</span>
+              <span style={{
+                fontSize: 11, fontWeight: 600, padding: "2px 10px", borderRadius: 20,
+                background: phaseDone === phaseTotal ? s.badge : "#f5f5f3",
+                color: phaseDone === phaseTotal ? s.badgeText : "#aaa"
+              }}>
+                {phaseDone}/{phaseTotal}
+              </span>
+            </div>
+
+            {weeks.map(week => {
+              const sessions = phase.sessions.filter(s => s.week === week);
+              return (
+                <div key={week} style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 10, fontWeight: 700, color: "#ccc", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 8 }}>
+                    Week {week}
+                  </div>
+                  <div className="week-grid" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
+                    {sessions.map(session => (
+                      <SessionCard
+                        key={session.id}
+                        session={session}
+                        color={phase.color}
+                        done={!!done[session.id]}
+                        editing={editingId === session.id}
+                        onToggleDone={toggleDone}
+                        onEdit={setEditingId}
+                        onSaveEdit={saveSessionEdit}
+                        onCancelEdit={() => setEditingId(null)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+
+      {/* Footer */}
+      {view === "schedule" && (
+        <div style={{ fontSize: 12, color: "#bbb", textAlign: "center", marginTop: 8, lineHeight: 1.7 }}>
+          Click a card to mark it done · Use <strong style={{ color: "#aaa" }}>edit</strong> to change tasks · <strong style={{ color: "#aaa" }}>⚙ Customize</strong> to rename phases
+          <br />Built with ❤️ + Claude · Summer 2026
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>

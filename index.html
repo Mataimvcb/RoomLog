@@ -16,20 +16,12 @@
       padding: 32px 16px 64px;
     }
     #root { max-width: 760px; margin: 0 auto; }
-
-    /* Progress bar animation */
     @keyframes fillBar { from { width: 0; } }
-
-    /* Card hover */
     .session-card:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,0.07); }
     .session-card { transition: transform 0.12s, box-shadow 0.12s; }
-
-    /* Scrollbar */
-    ::-webkit-scrollbar { width: 6px; } 
+    ::-webkit-scrollbar { width: 6px; }
     ::-webkit-scrollbar-thumb { background: #ddd; border-radius: 3px; }
-
     textarea:focus, input:focus { outline: none; }
-
     @media (max-width: 540px) {
       .week-grid { grid-template-columns: 1fr !important; }
       .header-row { flex-direction: column; align-items: flex-start !important; gap: 12px; }
@@ -42,6 +34,14 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+  const supabase = window.supabase.createClient(
+    'https://weyhofbllsbcuoabmlqw.supabase.co',
+    'sb_publishable_3cfzcn3SxLVyQyCSQihqlA_XoXgi6T1'
+  );
+</script>
 
 <script type="text/babel">
 const { useState, useEffect, useCallback } = React;
@@ -89,11 +89,6 @@ const STYLES = {
 };
 
 const DAY_ICONS = { Monday: "📅", Friday: "🔒", Weekend: "🌱" };
-
-function loadState(key, fallback) {
-  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
-  catch { return fallback; }
-}
 
 function Tag({ color, children }) {
   const s = STYLES[color];
@@ -205,21 +200,56 @@ function SessionCard({ session, color, done, editing, onToggleDone, onEdit, onSa
 }
 
 function App() {
-  const [phases, setPhases] = useState(() => loadState("thm_phases", DEFAULT_SCHEDULE));
-  const [done, setDone] = useState(() => loadState("thm_done", {}));
+  const [phases, setPhases] = useState(DEFAULT_SCHEDULE);
+  const [done, setDone] = useState({});
+  const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState(null);
   const [view, setView] = useState("schedule");
   const [editingPhaseIdx, setEditingPhaseIdx] = useState(null);
   const [phaseEdits, setPhaseEdits] = useState(null);
 
-  useEffect(() => { try { localStorage.setItem("thm_phases", JSON.stringify(phases)); } catch {} }, [phases]);
-  useEffect(() => { try { localStorage.setItem("thm_done", JSON.stringify(done)); } catch {} }, [done]);
+  // Fetch from Supabase on mount, merge into DEFAULT_SCHEDULE
+  useEffect(() => {
+    async function fetchData() {
+      const { data, error } = await supabase.from('RoomLog').select();
+      if (error) { console.error('Supabase fetch error:', error); setLoading(false); return; }
 
-  const toggleDone = useCallback((id) => setDone(d => ({ ...d, [id]: !d[id] })), []);
+      const byId = {};
+      data.forEach(row => { byId[row.id] = row; });
 
-  const saveSessionEdit = useCallback((id, task, duration) => {
+      const mergedPhases = DEFAULT_SCHEDULE.map(phase => ({
+        ...phase,
+        sessions: phase.sessions.map(s => {
+          const row = byId[s.id];
+          if (!row) return s;
+          return { ...s, task: row.task, duration: row.duration };
+        })
+      }));
+
+      const doneMap = {};
+      data.forEach(row => { doneMap[row.id] = row.done; });
+
+      setPhases(mergedPhases);
+      setDone(doneMap);
+      setLoading(false);
+    }
+    fetchData();
+  }, []);
+
+  const toggleDone = useCallback(async (id) => {
+    setDone(d => {
+      const newVal = !d[id];
+      supabase.from('RoomLog').update({ done: newVal }).eq('id', id)
+        .then(({ error }) => { if (error) console.error('Update error:', error); });
+      return { ...d, [id]: newVal };
+    });
+  }, []);
+
+  const saveSessionEdit = useCallback(async (id, task, duration) => {
     setPhases(ps => ps.map(p => ({ ...p, sessions: p.sessions.map(s => s.id === id ? { ...s, task, duration } : s) })));
     setEditingId(null);
+    const { error } = await supabase.from('RoomLog').update({ task, duration }).eq('id', id);
+    if (error) console.error('Update error:', error);
   }, []);
 
   const allSessions = phases.flatMap(p => p.sessions.filter(s => !s.skip));
@@ -233,14 +263,17 @@ function App() {
     setEditingPhaseIdx(null); setPhaseEdits(null);
   };
   const resetAll = () => {
-    if (window.confirm("Reset all progress and custom edits to defaults?")) {
+    if (window.confirm("Reset all progress and custom edits to defaults? (local view only, does not affect database)")) {
       setPhases(DEFAULT_SCHEDULE); setDone({}); setEditingId(null);
     }
   };
 
+  if (loading) {
+    return <div style={{ textAlign: "center", padding: "60px", color: "#aaa" }}>Loading...</div>;
+  }
+
   return (
     <div>
-      {/* Top header card */}
       <div style={{
         background: "white", borderRadius: 18, padding: "24px 28px",
         boxShadow: "0 1px 4px rgba(0,0,0,0.06)", marginBottom: 20
@@ -255,7 +288,6 @@ function App() {
             </h1>
             <p style={{ fontSize: 13, color: "#aaa" }}>Mon · Fri · Weekends · after 2 PM</p>
 
-            {/* Progress bar */}
             <div style={{ marginTop: 16 }}>
               <div style={{ background: "#f0f0ee", borderRadius: 99, height: 7, overflow: "hidden", width: "100%", maxWidth: 380 }}>
                 <div style={{
@@ -288,7 +320,6 @@ function App() {
         </div>
       </div>
 
-      {/* Settings view */}
       {view === "settings" && (
         <div style={{ background: "white", borderRadius: 18, padding: "24px 28px", boxShadow: "0 1px 4px rgba(0,0,0,0.06)", marginBottom: 20 }}>
           <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 18, color: "#111" }}>Customize phases</h2>
@@ -346,12 +377,11 @@ function App() {
               style={{ fontSize: 12, padding: "7px 16px", borderRadius: 9, background: "#fff0f0", color: "#c0392b", border: "1.5px solid #f5c6c6", cursor: "pointer", fontFamily: "inherit" }}>
               Reset everything to default
             </button>
-            <p style={{ fontSize: 11, color: "#ccc", marginTop: 7 }}>Clears all progress and custom edits.</p>
+            <p style={{ fontSize: 11, color: "#ccc", marginTop: 7 }}>Clears local view only. Database rows stay as-is.</p>
           </div>
         </div>
       )}
 
-      {/* Schedule view */}
       {view === "schedule" && phases.map((phase) => {
         const s = STYLES[phase.color];
         const weeks = [...new Set(phase.sessions.map(s => s.week))];
@@ -363,7 +393,6 @@ function App() {
             background: "white", borderRadius: 18, padding: "22px 24px",
             boxShadow: "0 1px 4px rgba(0,0,0,0.06)", marginBottom: 16
           }}>
-            {/* Phase header */}
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18, paddingBottom: 14, borderBottom: `2px solid ${s.border}` }}>
               <Tag color={phase.color}>{phase.label}</Tag>
               <span style={{ fontSize: 16, fontWeight: 700, color: "#111" }}>{phase.title}</span>
@@ -406,7 +435,6 @@ function App() {
         );
       })}
 
-      {/* Footer */}
       {view === "schedule" && (
         <div style={{ fontSize: 12, color: "#bbb", textAlign: "center", marginTop: 8, lineHeight: 1.7 }}>
           Click a card to mark it done · Use <strong style={{ color: "#aaa" }}>edit</strong> to change tasks · <strong style={{ color: "#aaa" }}>⚙ Customize</strong> to rename phases

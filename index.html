@@ -37,7 +37,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-  const supabase = window.supabase.createClient(
+  const sb = window.supabase.createClient(
     'https://weyhofbllsbcuoabmlqw.supabase.co',
     'sb_publishable_3cfzcn3SxLVyQyCSQihqlA_XoXgi6T1'
   );
@@ -208,10 +208,9 @@ function App() {
   const [editingPhaseIdx, setEditingPhaseIdx] = useState(null);
   const [phaseEdits, setPhaseEdits] = useState(null);
 
-  // Fetch from Supabase on mount, merge into DEFAULT_SCHEDULE
   useEffect(() => {
     async function fetchData() {
-      const { data, error } = await supabase.from('RoomLog').select();
+      const { data, error } = await sb.from('RoomLog').select();
       if (error) { console.error('Supabase fetch error:', error); setLoading(false); return; }
 
       const byId = {};
@@ -239,7 +238,7 @@ function App() {
   const toggleDone = useCallback(async (id) => {
     setDone(d => {
       const newVal = !d[id];
-      supabase.from('RoomLog').update({ done: newVal }).eq('id', id)
+      sb.from('RoomLog').update({ done: newVal }).eq('id', id)
         .then(({ error }) => { if (error) console.error('Update error:', error); });
       return { ...d, [id]: newVal };
     });
@@ -248,7 +247,7 @@ function App() {
   const saveSessionEdit = useCallback(async (id, task, duration) => {
     setPhases(ps => ps.map(p => ({ ...p, sessions: p.sessions.map(s => s.id === id ? { ...s, task, duration } : s) })));
     setEditingId(null);
-    const { error } = await supabase.from('RoomLog').update({ task, duration }).eq('id', id);
+    const { error } = await sb.from('RoomLog').update({ task, duration }).eq('id', id);
     if (error) console.error('Update error:', error);
   }, []);
 

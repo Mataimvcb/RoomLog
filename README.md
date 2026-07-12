@@ -30,7 +30,7 @@ This is an **ongoing, active development project** built as a personal learning 
 ## 🛠️ Tech Stack & Development
 * **Frontend:** React, HTML5, CSS3
 * **Backend & Database:** Supabase (Current focus: API integrations & user data management)
-* **Development Process:** Transitioning from AI-assisted scaffolding ("vibe coding") to custom-architected logic, manual code implementation, and deep-dive technical research.
+* **Development Process:** Transitioning from AI-assisted scaffolding  to custom-architected logic, manual code implementation, and deep-dive technical research.
 
 ---
 
